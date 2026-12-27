@@ -1,0 +1,464 @@
+;; Рой: проба движка игрой без доски. Фишки сами складывают поле: новая встаёт рядом со
+;; своими, стоящая ходит так, чтобы рой остался одним куском. Что проба показала и чего
+;; движку не хватило — в REVIEW.md рядом с манифестом.
+
+(module swarm
+  :export (side tile height occupied? top owner other tile-moves moves? spots queen-down? putting
+           turn))
+
+;;; ─── Схемы ───────────────────────────────────────────────────────────────────────────
+
+;; :turn — сколько ходов сделала сторона: выставила, сдвинула или пропустила. :queen, :ant,
+;; :beetle, :grasshopper, :spider — запас фишек каждого вида: его ставит старт по каталогу, уменьшает
+;; выставление. Позиции, в которых ходила сторона с последнего выставления: :seen — бывшие раз,
+;; :twice — дважды; :repeats — сколько раз была та, в которой сторона ходит сейчас: по нему ничья
+;; повторением. Позиция лежит в одном списке, поэтому есть ли она — has?, вопрос на Rust.
+;; Запас — производное поля, но окно показывает только свойства, и пока он хранится; поэтому
+;; правила обязаны держать его в согласии с полем (TASKS.md ядра, производные значения).
+(define side
+  (participant-kind :props '((:turn int :min 0 :default 0)
+                             (:queen int :min 0 :default 0)
+                             (:ant int :min 0 :default 0)
+                             (:beetle int :min 0 :default 0)
+                             (:grasshopper int :min 0 :default 0)
+                             (:spider int :min 0 :default 0)
+                             (:seen (list-of (list-of int)) :default ())
+                             (:twice (list-of (list-of int)) :default ())
+                             (:repeats int :min 0 :default 0))))
+
+;; Вид фишки: сколько их у стороны и как она ходит.
+;;   step  — одно скольжение;
+;;   crawl — сколько угодно скольжений по краю роя;
+;;   climb — один шаг, можно на другие фишки и с них;
+;;   jump  — по прямой через одну и больше фишек на первую пустую клетку;
+;;   walk  — ровно три скольжения, без возврата.
+(define kind (catalog :fields '((:count int :min 1) (:gait symbol))))
+
+;; Сценарий: виды фишек партии и фишки на старте. Каталог перечислить нельзя, поэтому виды
+;; партии называет сценарий, а загрузка проверяет их по каталогу (REVIEW.md, 5). Фишки на старте
+;; — позиции тестов и замеров: каждая встаёт поверх тех, что уже в её клетке, и считается
+;; выставлением своей стороны — ходом и фишкой из запаса.
+(define scenario
+  (scenario-kind
+    :fields '((:kinds (list-of (decl kind)))
+              (:tiles (list-of (fields (:side symbol) (:kind (decl kind)) (:at hex)))
+                      :default ()))))
+
+(define (kinds) (get (this-scenario) :kinds))
+
+;; :level — высота фишки в стопке: 0 — на поле, 1 — на одной фишке. Клетку ведёт ядро, и
+;; в одной клетке оно держит сколько угодно объектов; порядок в стопке — дело правил.
+(define tile
+  (object-kind :placed true
+               :props '((:kind (decl kind) :index true)
+                        (:side (ref side) :index true)
+                        (:level int :min 0 :default 0 :index true))))
+
+(define put-down (fact 'put-down :fields '((:side (ref side)) (:kind (decl kind)) (:at hex))))
+(define shifted (fact 'shifted :fields '((:tile (ref tile)) (:from hex) (:to hex))))
+
+;;; ─── Чтение мира ─────────────────────────────────────────────────────────────────────
+
+;; Рой играет на открытой плоскости. В пробах с ограниченным полем за краем высота 0,
+;; но вставать туда нельзя. Поэтому перед чтением высоты и выбором цели проверяем cell?.
+(define (height c) (if (cell? c) (count-objects tile :at c) 0))
+(define (occupied? c) (> (height c) 0))
+(define (top c)
+  (let ((stack (objects tile :at c)))
+    (find (lambda (t) (= (prop t :level) (- (length stack) 1))) stack)))
+(define (top? t) (= (prop t :level) (- (height (cell-of t)) 1)))
+(define (owner c) (prop (top c) :side))          ; чья клетка: по верхней фишке
+(define (other s) (find (lambda (p) (not (equal? p s))) (objects side)))
+
+;; Клетки роя. Формула: сколько бы правил их ни спросило, список считается раз, пока рой тот же.
+(define cells
+  (formula :args '() :base (lambda () (dedup (map cell-of (objects tile))))
+           :type '(list-of hex)))
+
+;; Они же, когда фишка ушла с клетки from.
+(define (cells-without from) (without (value cells) from))
+
+;; Свойство запаса фишек вида: ключ не строится из символа, поэтому по виду — case.
+(define (stock k)
+  (case k
+    ((queen) :queen)
+    ((ant) :ant)
+    ((beetle) :beetle)
+    ((grasshopper) :grasshopper)
+    ((spider) :spider)
+    (else (error 'no-stock-of k))))
+
+(define (left-of s k) (prop s (stock k)))
+
+;; Клетки, на которых держится рой: без фишки на такой клетке он распадётся на куски. Формула
+;; считается раз, пока рой тот же, сколько бы фишек и вызовов правил ни спросили.
+(define pinned
+  (formula :args '() :base (lambda () (hex-cut-points (value cells))) :type '(list-of hex)))
+
+;; Рой остаётся одним куском, если фишку поднять: под ней ещё фишка или её клетка — не точка
+;; сочленения роя. Это верно, пока рой — один кусок, а он один всегда: партия начинается с
+;; пустого поля, новая фишка встаёт рядом со своими, скольжение и подъём не отрывают фишку от
+;; роя, а с точки сочленения фишка не ходит (тест hexfield-lab tests/hive.rs).
+(define (holds-without? t)
+  (let ((from (cell-of t)))
+    (or (> (height from) 1)
+        (not (has? (value pinned) from)))))
+
+;; В соседнюю клетку можно скользнуть, если она пуста, а из двух общих с ней соседей занят ровно
+;; один: оба заняты — щель узка, оба пусты — фишка оторвалась бы от роя. Открытые направления
+;; зависят только от того, какие из шести соседей заняты, а таких наборов 64, поэтому ответ на
+;; каждый посчитан при загрузке. Набор — число: бит i — сосед в направлении i.
+(define (bit mask i) (modulo (floor mask (list-ref '(1 2 4 8 16 32) (modulo i 6))) 2))
+
+(define open-ways
+  (apply dict
+         (append-map
+           (lambda (mask)
+             (list mask (filter (lambda (i) (and (= (bit mask i) 0)
+                                                 (= (+ (bit mask (- i 1)) (bit mask (+ i 1))) 1)))
+                                '(0 1 2 3 4 5))))
+           (integers 0 63))))
+
+(define (around c full)
+  (+ (if (has? full (hex-neighbor c 0)) 1 0)
+     (if (has? full (hex-neighbor c 1)) 2 0)
+     (if (has? full (hex-neighbor c 2)) 4 0)
+     (if (has? full (hex-neighbor c 3)) 8 0)
+     (if (has? full (hex-neighbor c 4)) 16 0)
+     (if (has? full (hex-neighbor c 5)) 32 0)))
+
+;; Одно скольжение по полю из клетки c. Занятые клетки full — список или словарь, у которого
+;; клетки — ключи.
+(define (slides c full)
+  (let loop ((ways (get open-ways (around c full))) (out '()))
+    (if (empty? ways)
+        (reverse out)
+        (let ((b (hex-neighbor c (first ways))))
+          (loop (rest ways) (if (cell? b) (prepend out b) out))))))
+
+;; Сколько угодно скольжений: поиск в ширину. hex-search спрашивает цену клетки, а скольжение
+;; зависит от пары «откуда — куда», поэтому обход написан в правилах. Он смотрит соседей у каждой
+;; своей клетки, и занятые клетки лежат в словаре: список пришлось бы проходить каждый раз.
+;; left — клетки уровня, из которых ещё не искали, next — следующий уровень, seen — все найденные.
+;; Последние найденные — в начале next и seen: дописать в конец списка стоит его длины.
+(define (crawl from)
+  (let ((full (apply dict (append-map (lambda (c) (list c true)) (cells-without from)))))
+    (let loop ((left (list from)) (next '()) (seen (list from)))
+      (cond ((not (empty? left))
+             (let visit ((found (slides (first left) full)) (next next) (seen seen))
+               (cond ((empty? found) (loop (rest left) next seen))
+                     ((has? seen (first found)) (visit (rest found) next seen))
+                     (else (visit (rest found)
+                                  (prepend next (first found))
+                                  (prepend seen (first found)))))))
+            ((not (empty? next)) (loop (reverse next) '() seen))
+            (else (rest (reverse seen)))))))
+
+;; Один шаг с подъёмом и спуском. Щель закрыта, если оба общих соседа выше уровня, на
+;; котором идёт шаг; шаг по полю, как скольжение, держится за рой. Сосед участвует в трёх шагах,
+;; целью и сторонами щели, но высоту его спрашивают раз.
+(define (climbs t)
+  (let ((from (cell-of t))
+        (own (- (height from) 1))
+        (heights (map height (hex-neighbors from))))
+    (let loop ((i 0) (out '()))
+      (if (= i 6)
+          (reverse out)
+          (let ((b (hex-neighbor from i))
+                (l (list-ref heights (modulo (+ i 5) 6)))
+                (r (list-ref heights (modulo (+ i 1) 6)))
+                (level (max own (list-ref heights i))))
+            (loop (+ i 1)
+                  (if (and (cell? b)
+                           (not (> (min l r) level))
+                           (or (> level 0) (> (max l r) 0)))
+                      (prepend out b)
+                      out)))))))
+
+;; Прыжок по прямой: в каждом направлении, где сосед занят, — через все занятые клетки подряд,
+;; любой высоты, на первую пустую. Щели и скольжение прыжку не важны.
+(define (jumps c)
+  (let loop ((i 0) (out '()))
+    (if (= i 6)
+        (reverse out)
+        (loop (+ i 1)
+              (if (occupied? (hex-neighbor c i))
+                  (let over ((x (hex-neighbor c i)))
+                    (cond ((occupied? x) (over (hex-neighbor x i)))
+                          ((cell? x) (prepend out x))
+                          (else out)))
+                  out)))))
+
+;; Ровно три скольжения без возврата: обход по путям, а не по уровням — по уровням путь A→B→A
+;; был бы ходом. Посещённые — клетки пути, начальная тоже: три соседних друг другу клетки
+;; вернули бы фишку на место. Шаг — скольжение с ушедшей начальной клеткой: прежние клетки пути
+;; пусты и так. Ответ — концы путей, каждый раз.
+(define (walks from)
+  (let ((full (cells-without from))
+        (step (lambda (c) (slides c full))))
+    (dedup
+      (append-map
+        (lambda (a)
+          (append-map
+            (lambda (b) (filter (lambda (d) (not (or (equal? d from) (equal? d a)))) (step b)))
+            (filter (lambda (b) (not (equal? b from))) (step a))))
+        (step from)))))
+
+;; Есть ли у паука ход: тот же обход до первого конца.
+(define (walks? from)
+  (let ((full (cells-without from))
+        (step (lambda (c) (slides c full))))
+    (any? (lambda (a)
+            (any? (lambda (b) (any? (lambda (d) (not (or (equal? d from) (equal? d a))))
+                                    (step b)))
+                  (filter (lambda (b) (not (equal? b from))) (step a))))
+          (step from))))
+
+;; Накрытая фишка и фишка, на которой держится рой, стоят.
+(define (free? t) (and (top? t) (holds-without? t)))
+
+(define (gait t) (get (entry kind (prop t :kind)) :gait))
+
+;; Куда фишка может пойти.
+(define (moves t)
+  (if (free? t)
+      (let ((from (cell-of t)))
+        (case (gait t)
+          ((step)  (slides from (cells-without from)))
+          ((crawl) (crawl from))
+          ((climb) (climbs t))
+          ((jump)  (jumps from))
+          ((walk)  (walks from))
+          (else    (list))))
+      (list)))
+
+;; Клетки хода фишки — формула: в одной транзакции её спросят проверка ответа и предпосылка
+;; хода, а посчитает ядро раз. Механика могла бы поменять их поправкой, не трогая решения.
+(define tile-moves (formula :args '((:tile (ref tile))) :base moves :type '(list-of hex)))
+
+;; Есть ли у фишки ход: фишка без хода в поле :tile оставила бы игрока без клетки. Всех ходов
+;; ползущей и паука для этого не ищут: обход растёт из первых скольжений, и хватит одного из них;
+;; у паука одно скольжение — ещё не три, его обход ищет первый конец.
+(define (moves? t)
+  (let ((from (cell-of t)))
+    (case (gait t)
+      ((crawl) (and (free? t) (not (empty? (slides from (cells-without from))))))
+      ((walk)  (and (free? t) (walks? from)))
+      (else    (not (empty? (value tile-moves t)))))))
+
+;; Куда встаёт новая фишка: первая — в центр, вторая — рядом с первой, дальше — на пустую
+;; клетку рядом со своими и не рядом с чужими. Формула: клетки у всех видов одни, и список
+;; вариантов считает их раз.
+(define spots
+  (formula :args '((:side (ref side)))
+           :base (lambda (s)
+                   (let ((hive (value cells))
+                         (beside (lambda (of) (append-map hex-neighbors of))))
+                     (cond ((empty? hive) (list [0 0]))
+                           ((= (count-objects tile) 1) (filter cell? (beside hive)))
+                           (else
+                            (let ((mine (filter (lambda (c) (equal? (owner c) s)) hive))
+                                  (theirs (apply without hive mine)))
+                              (filter cell? (apply without (dedup (beside mine))
+                                                   (append hive (beside theirs)))))))))
+           :type '(list-of hex)))
+
+;;; ─── Операции ────────────────────────────────────────────────────────────────────────
+
+;; Фишка на старте: встаёт поверх тех, что уже в клетке, и считается ходом стороны.
+(define lay
+  (op ((s (ref side)) (k symbol) (c hex))
+      :body (batch (create (new-id) tile :kind k :side s :at c :level (height c))
+                   (set s :turn (+ (prop s :turn) 1)))))
+
+;; Выставление необратимо — фишек на поле только прибавляется, — и позиция до него больше не
+;; повторится: история обеих сторон начинается заново.
+(define (forget s)
+  (list (set s :seen '()) (set s :twice '()) (set s :repeats 0)))
+
+(define put
+  (op ((s (ref side)) (k symbol) (c hex))
+      :body (apply batch (append (list (create (new-id) tile :kind k :side s :at c)
+                                       (set s :turn (+ (prop s :turn) 1))
+                                       (set s (stock k) (- (left-of s k) 1))
+                                       (put-down :side s :kind k :at c))
+                                 (forget s)
+                                 (forget (other s))))))
+
+;; Фишки стороны s вида k среди фишек на старте.
+(define (laid s k)
+  (count-if (lambda (e) (and (equal? (participant (get e :side)) s) (equal? (get e :kind) k)))
+            (get (this-scenario) :tiles)))
+
+;; Запас стороны в начале партии — по каталогу, без фишек на старте.
+(define stock-up
+  (op ((s (ref side)))
+      :body (apply batch (map (lambda (k) (set s (stock k) (- (get (entry kind k) :count)
+                                                               (laid s k))))
+                              (kinds)))))
+
+;; Предпосылка проверяет ход сама: ответ уже сверили с клетками поля, но операция проверяет
+;; причину своей дверью — той же формулой, что поле: поправка формулы не разведёт их.
+(define shift
+  (op ((t (ref tile)) (c hex))
+      :requires (has? (value tile-moves t) c)
+      :body (batch (place t c)
+                   (set t :level (height c))
+                   (set (prop t :side) :turn (+ (prop (prop t :side) :turn) 1))
+                   (shifted :tile t :from (cell-of t) :to c))))
+
+(define skip
+  (op ((s (ref side))) :body (batch (set s :turn (+ (prop s :turn) 1)))))
+
+;; Стопки роя: словарь от клетки к коду её фишек. Код фишки — вид по порядку видов сценария и
+;; сторона; код стопки — фишки снизу вверх, число по основанию 64. Фишки на поле стоят по одной в
+;; клетке и ложатся в словарь разом, фишек на других — единицы.
+(define (kind-codes)
+  (let loop ((ks (kinds)) (code 1) (d (dict)))
+    (if (empty? ks) d (loop (rest ks) (+ code 2) (with d (first ks) code)))))
+
+(define (stacks)
+  (let ((a (participant 'a))
+        (codes (kind-codes))
+        (code (lambda (t) (+ (get codes (prop t :kind)) (if (equal? (prop t :side) a) 0 1))))
+        (ground (append-map (lambda (t) (list (cell-of t) (code t))) (objects tile :level 0))))
+    ;; below — разряд уровня под этим. Разряд считается, только когда на уровне есть фишки: за
+    ;; верхней фишкой высокой стопки он уже не помещается в целое
+    (let up ((level 1) (below 1) (d (apply dict ground)))
+      (let ((tiles (objects tile :level level)))
+        (if (empty? tiles)
+            d
+            (let ((digit (* below 64)))
+              (up (+ level 1)
+                  digit
+                  (fold (lambda (d t)
+                          (let ((c (cell-of t))) (with d c (+ (get d c) (* digit (code t))))))
+                        d
+                        tiles))))))))
+
+;; Позиция — фишки поля, одна запись на расстановку, как бы фишки ни были пронумерованы: список
+;; целых — первая клетка роя в порядке поля, затем каждая клетка роя в этом порядке со сдвигом
+;; от первой и кодом своей стопки. Порядок клеток даёт словарь: его ключи — гексы в порядке поля,
+;; сортирует ядро. Сдвиг — одно число, b(n + dq) + (n + dr) при b = 2n + 1: рой связен, и из n
+;; фишек он отходит от первой клетки меньше чем на n по каждой координате; n у всех позиций
+;; истории одно — выставление её начинает заново. Ходящую сторону называет история, в которой
+;; позиция лежит.
+(define (position)
+  (let ((d (stacks)))
+    (if (empty? d)
+        '()
+        (let ((hive (keys d))
+              (q (hex-q (first hive)))
+              (r (hex-r (first hive)))
+              (n (count-objects tile))
+              (b (+ (* 2 n) 1))
+              (start (+ (* b (- n q)) (- n r))))
+          (append (list q r)
+                  (append-map (lambda (c) (list (+ (* b (hex-q c)) (hex-r c) start) (get d c)))
+                              hive))))))
+
+;; Сторона ходит: позиция — в её историю, и сколько раз она там была. Проверка исхода видит
+;; это сразу, в начале хода.
+(define remember
+  (op ((s (ref side)))
+      :body (let ((p (position))
+                  (seen (prop s :seen))
+                  (twice (prop s :twice)))
+              (cond ((has? twice p) (batch (set s :repeats 3)))
+                    ((has? seen p) (batch (set s :twice (prepend twice p)) (set s :repeats 2)))
+                    (else (batch (set s :seen (prepend seen p)) (set s :repeats 1)))))))
+
+;;; ─── Ход: два решения ────────────────────────────────────────────────────────────────
+
+;; Ход — запись плана: тик — номер хода. Старт ставит первый ход стороне a, а каждый ход ставит
+;; следующий другой стороне и спрашивает свою.
+(define agenda (agenda-phases '(turn)))
+
+;; Сценарий строго: виды по разу, фишки на старте — сторон сценария и видов партии, на поле,
+;; одним роем и не больше запаса. Ошибка старта — ошибка загрузки у сценария.
+(define (check-scenario)
+  (let ((ks (kinds))
+        (tiles (get (this-scenario) :tiles)))
+    (let ((no-side (find (lambda (e) (not (has? (get (this-scenario) :sides) (get e :side)))) tiles))
+          (no-kind (find (lambda (e) (not (has? ks (get e :kind)))) tiles))
+          (off (find (lambda (e) (not (cell? (get e :at)))) tiles)))
+      (cond ((not (equal? (dedup ks) ks)) (error 'swarm-kinds-twice ks))
+            ((some? no-side) (error 'swarm-tile-of-no-side no-side))
+            ((some? no-kind) (error 'swarm-tile-of-no-kind no-kind))
+            ((some? off) (error 'swarm-tile-off-the-field off))
+            ((> (length (hex-components (map (lambda (e) (get e :at)) tiles))) 1)
+             (error 'swarm-tiles-in-pieces (map (lambda (e) (get e :at)) tiles)))
+            (else
+             (let ((over (find (lambda (sk) (> (laid (first sk) (second sk))
+                                               (get (entry kind (second sk)) :count)))
+                               (append-map (lambda (s) (map (lambda (k) (list s k)) ks))
+                                           (objects side)))))
+               (if (some? over) (error 'swarm-tiles-over-the-stock over) nil)))))))
+
+(define (begin-match)
+  (check-scenario)
+  (append (map (lambda (s) (intent stock-up s)) (objects side))
+          (map (lambda (e) (intent lay (participant (get e :side)) (get e :kind) (get e :at)))
+               (get (this-scenario) :tiles))
+          (list (intent schedule (call turn-of (participant 'a)) :when (moment 1 'turn)))))
+
+(define opening (on-start begin-match))
+
+(define turn-of
+  (on ((s (ref side)))
+      :body (list (intent schedule (call turn-of (other s)) :when (later 1 'turn))
+                  (intent remember s)
+                  (intent ask s turn s))))
+
+(define (queen-down? s) (= (left-of s 'queen) 0))
+
+;; Виды, которые сторона может выставить: есть в запасе, а с четвёртого хода без королевы —
+;; только она.
+(define (putting s)
+  (let ((must-queen (and (not (queen-down? s)) (>= (prop s :turn) 3))))
+    (filter (lambda (k) (and (> (left-of s k) 0) (or (not must-queen) (equal? k 'queen))))
+            (kinds))))
+
+;; Что делает сторона: выставить фишку вида — вариант с именем вида и клеткой — или пойти
+;; стоящей: move — фишка и клетка её хода. Значения поля дают процедуры, и ответ стоит только
+;; своего: выставить фишку — не считать ходов, пойти — посчитать ход одной фишки. Клетка хода
+;; зависит от фишки, её процедура получает фишку. Фишка — только та, у которой ход есть, :where
+;; moves?: существования продолжения ядро не проверяет. Королеву сторона ставит не позже
+;; четвёртого хода, и до неё её фишки не ходят. Нечего ни выставить, ни сдвинуть — пропуск.
+(define turn
+  (decision ((s (ref side)))
+    :choices
+    (append
+      (map (lambda (k) (choice k (field :to 'cell (lambda () (value spots s))))) (putting s))
+      (if (queen-down? s)
+          (list (choice 'move
+                        (field :tile 'object (objects tile :side s) :where moves?)
+                        (field :to 'cell (lambda (t) (value tile-moves t)))))
+          (list)))
+    :on-empty '(pass)
+    :answer
+    (lambda (picked fields)
+      (case picked
+        ((move) (list (intent shift (get fields :tile) (get fields :to))))
+        ((pass) (list (intent skip s)))
+        (else   (list (intent put s picked (get fields :to))))))))
+
+;;; ─── Конец ───────────────────────────────────────────────────────────────────────────
+
+;; Сторона проиграла, когда вокруг её королевы заняты все шесть клеток; обе сразу — ничья.
+;; Ничья и тогда, когда сторона в третий раз ходит в той же позиции — с последнего выставления,
+;; пропуски тоже ходы. Это правило не коробки, а пакета: без него партии кружат без конца.
+(define (closed? s)
+  (any? (lambda (t) (and (equal? (prop t :side) s)
+                         (every? occupied? (hex-neighbors (cell-of t)))))
+        (objects tile :kind 'queen)))
+
+(define (repeated? s) (>= (prop s :repeats) 3))
+
+(define ending
+  (outcome (lambda ()
+             (let ((lost (filter closed? (objects side))))
+               (cond ((empty? lost)
+                      (if (any? repeated? (objects side)) (draw :reason 'repeats) nil))
+                     ((= (length lost) 2) (draw :reason 'both-queens))
+                     (else (win (other (first lost)) :reason 'queen)))))))

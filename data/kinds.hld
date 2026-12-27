@@ -1,0 +1,5 @@
+(swarm/kind queen    :count 1 :gait step)
+(swarm/kind ant :count 3 :gait crawl)
+(swarm/kind beetle :count 2 :gait climb)
+(swarm/kind grasshopper  :count 3 :gait jump)
+(swarm/kind spider  :count 2 :gait walk)

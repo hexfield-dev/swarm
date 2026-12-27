@@ -1,0 +1,71 @@
+; Как клиент рисует рой: фишки — плоские шестигранники в цвете стороны с меткой вида и
+; рельефом существа: королева — пчела, муравей — муравей, жук — жук;
+; для кузнечика и паука пока используются рельефы сверчка и сенокосца. Стопки по :level;
+; доски нет — пустые клетки не рисуются, гексов поля нет: тёмная сине-зелёная земля, у фишек светлее, на ней
+; контуры гексов, в пяти гексах от фишек всё гаснет; запас — фишки в колонке стороны.
+(participant swarm/side
+  :colors ((230 222 204) (23 22 20)))
+
+(field main :empty hidden :columns (lines :reach 5) :ground (7 13 15))
+
+(object swarm/tile
+  :model (piece
+    :mark (by :kind (queen (217 158 56)) (ant (61 133 148)) (beetle (173 71 56))
+                    (grasshopper (112 148 64)) (spider (128 96 160)))
+    :emblem (by :kind (queen bee) (ant ant) (beetle beetle) (grasshopper cricket)
+                      (spider harvestman)))
+  :color :side
+  :lift :level)
+
+; Куда можно пойти: каждая клетка сама по себе, с точкой, — доски нет, и они не сливаются в пятно
+(candidates main :color (110 240 210) :cells apart)
+
+(fact swarm/put-down :show (appear :at :at :style drop))
+(fact swarm/shifted :show (move :object :tile :from :from :to :to))
+
+; Каждый бой и каждый урок — под дождь в лесу, как меню: занавес его не прерывает
+(music open :track forest-rain)
+(music lesson-goal :track forest-rain)
+(music lesson-one-swarm :track forest-rain)
+(music lesson-gates :track forest-rain)
+(music lesson-hole :track forest-rain)
+(music lesson-ant :track forest-rain)
+(music lesson-release :track forest-rain)
+(music lesson-spider :track forest-rain)
+(music lesson-grasshopper :track forest-rain)
+(music lesson-beetle :track forest-rain)
+(music lesson-beetle-top :track forest-rain)
+(music lesson-beetle-gate :track forest-rain)
+(music lesson-beetle-place :track forest-rain)
+(music lesson-surround :track forest-rain)
+(music lesson-win-choice :track forest-rain)
+(music lesson-pass :track forest-rain)
+(music lesson-draw :track forest-rain)
+(music trial-win :track forest-rain)
+(music trial-save :track forest-rain)
+(music trial-pin :track forest-rain)
+(music trial-release :track forest-rain)
+(music trial-climb :track forest-rain)
+(music trial-jump :track forest-rain)
+(music trial-double :track forest-rain)
+
+(hud
+  (participant
+    (column :gap s :align center :justify center
+      (seat)
+      (figure swarm/tile :with (:kind queen) :count queen :option (swarm/turn queen) :key 1
+        :about (piece.queen piece.queen.about))
+      (figure swarm/tile :with (:kind ant) :count ant :option (swarm/turn ant) :key 2
+        :about (piece.ant piece.ant.about))
+      (figure swarm/tile :with (:kind beetle) :count beetle :option (swarm/turn beetle) :key 3
+        :about (piece.beetle piece.beetle.about))
+      (figure swarm/tile :with (:kind grasshopper) :count grasshopper :option (swarm/turn grasshopper) :key 4
+        :about (piece.grasshopper piece.grasshopper.about))
+      (figure swarm/tile :with (:kind spider) :count spider :option (swarm/turn spider) :key 5
+        :about (piece.spider piece.spider.about))))
+  (row :justify between :align stretch
+    (participants :who self)
+    (column :grow 1 :justify end :align center
+      (prompt)
+      (options (for swarm/turn (option move :on field) (rest))))
+    (participants :who others :mirror true)))

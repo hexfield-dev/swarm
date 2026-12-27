@@ -1,0 +1,4 @@
+(scenario open
+  :sides (a b)
+  :field (plane)
+  :kinds (queen ant beetle grasshopper spider))

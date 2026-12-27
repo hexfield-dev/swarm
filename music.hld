@@ -1,0 +1,3 @@
+; Музыка роя: дождь в лесу за меню и в бою на открытом поле. Название, автор и источник — в
+; текстах, music.forest-rain.*; лицензия и её подтверждение — docs/MUSIC.md.
+(track forest-rain :file music/forest-rain.ogg :license cc-by-4.0)

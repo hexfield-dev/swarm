@@ -1,0 +1,308 @@
+; Уроки Роя, главы II и III: общие правила перемещения и виды существ, docs/TUTORIAL.md.
+; Каждый урок — своя позиция, scenarios/lessons.hld, и ведёт в следующий. Ответ соперника стоит
+; в состоянии, куда привёл ход игрока: соперник отвечает, пока игрок читает реплику успеха.
+
+; Единый улей: муравей на [0 0] — единственная связь двух групп, двигать его нельзя.
+(tutorial movement
+  :scenario lesson-one-swarm
+  :seats (player script)
+
+  (state one
+    :say tutorial.swarm.one-hive
+    :allow ()
+    :focus ((frame (at [0 0])) (ui next))
+    :on (((next) blocked)))
+  (state blocked
+    :say tutorial.swarm.one-hive-blocked
+    :passed true
+    :allow ()
+    :focus ((spot (cells [-1 0] [-1 1] [-2 1]))
+            (spot (cells [1 0] [1 -1] [2 -1]))
+            (ui next))
+    :on (((next) (tutorial gates)))))
+
+; Проход и граница: к [0 -1] проход закрыт с обеих сторон, к [1 0] открыт; в [0 1] королева
+; потеряла бы контакт, в [-1 1] — нет. Единственный ход к противнику — в [1 0].
+(tutorial gates
+  :scenario lesson-gates
+  :seats (player script)
+
+  (state gate
+    :say tutorial.swarm.sliding-gate
+    :allow ()
+    :focus ((spot (cells [0 0] [1 -1] [-1 0] [0 -1])) (glow (cells [0 -1])) (ui next))
+    :on (((next) alternative)))
+  (state alternative
+    :say tutorial.swarm.sliding-alternative
+    :allow ()
+    :focus ((at [0 0]) (frame (cells [1 -1] [-1 0])) (glow (cells [0 -1] [-1 1])) (ui next))
+    :on (((next) boundary)))
+  (state boundary
+    :say tutorial.swarm.boundary
+    :allow ()
+    :focus ((at [0 0]) (glow (cells [-1 1] [0 1])) (frame (at [-1 0])) (ui next))
+    :on (((next) summary)))
+  (state summary
+    :say tutorial.swarm.movement-summary
+    :allow ()
+    :focus ((ui next))
+    :on (((next) color)))
+  (state color
+    :say tutorial.swarm.movement-color
+    :allow ()
+    :focus ((frame (cells [2 -1] [1 -2])) (ui next))
+    :on (((next) step)))
+  (state step
+    :say tutorial.swarm.queen-step
+    :focus ((frame (at [0 0])) (candidates move :to :tile (at [0 0])))
+    :allow ((move :tile (at [0 0]) :to (cells [1 0])))
+    :on (((answer move) contact)))
+  (state contact
+    :say tutorial.swarm.movement-contact
+    :passed true
+    :reply ((spider :to [3 -1]))
+    :allow ()
+    :focus ((frame (at [1 0])) (ui next))
+    :on (((next) (tutorial hole)))))
+
+; Закрытая клетка: [0 0] окружена шестью своими — выставить туда можно.
+(tutorial hole
+  :scenario lesson-hole
+  :seats (player script)
+
+  (state hole
+    :say tutorial.swarm.placement-hole
+    :focus ((within 1 (cells [0 0]))
+            (glow (cells [0 0]))
+            (frame (cells [1 0] [1 -1] [0 -1] [-1 0] [-1 1] [0 1])))
+    :allow ((ant :to (cells [0 0]))
+            (beetle :to (cells [0 0]))
+            (grasshopper :to (cells [0 0]))
+            (spider :to (cells [0 0])))
+    :on (((answer ant) kinds)
+         ((answer beetle) kinds)
+         ((answer grasshopper) kinds)
+         ((answer spider) kinds)))
+  (state kinds
+    :say tutorial.swarm.creatures-intro
+    :passed true
+    :reply ((spider :to [4 -2]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial ant)))))
+
+; Муравей: с [-1 0] в обход к [4 -1], к чужой королеве.
+(tutorial ant
+  :scenario lesson-ant
+  :seats (player script)
+
+  (state go
+    :say tutorial.swarm.ant-move
+    :focus ((frame (at [-1 0]))
+            (candidates move :to :tile (at [-1 0]))
+            (glow (cells [4 -1])))
+    :allow ((move :tile (at [-1 0]) :to (cells [4 -1])))
+    :on (((answer move) done)))
+  (state done
+    :say tutorial.swarm.ant-success
+    :passed true
+    :reply ((grasshopper :to [3 1]))
+    :allow ()
+    :focus ((frame (at [4 -1])) (ui next))
+    :on (((next) (tutorial release)))))
+
+; Освобождение: новое существо на [0 -1] касается обеих групп, и муравей на [0 0] свободен.
+(tutorial release
+  :scenario lesson-release
+  :seats (player script)
+
+  (state link
+    :say tutorial.swarm.release-link
+    :focus ((glow (cells [0 -1])) (frame (at [0 0])))
+    :allow ((ant :to (cells [0 -1]))
+            (beetle :to (cells [0 -1]))
+            (grasshopper :to (cells [0 -1]))
+            (spider :to (cells [0 -1])))
+    :on (((answer ant) free)
+         ((answer beetle) free)
+         ((answer grasshopper) free)
+         ((answer spider) free)))
+  (state free
+    :say tutorial.swarm.release-move
+    :reply ((grasshopper :to [4 -1]))
+    :focus ((frame (at [0 0])))
+    :allow ((move :tile (at [0 0])))
+    :on (((answer move) done)))
+  (state done
+    :say tutorial.swarm.release-success
+    :passed true
+    ; Муравей игрока мог прийти к [5 -1] и закрыть эту клетку: тогда ход в [2 0]
+    :reply ((first-of (ant :to [5 -1]) (ant :to [2 0])))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial spider)))))
+
+; Паук: с [-1 1] ровно за три шага — в [-1 -1] или [1 1]; в соседнюю [0 1] нельзя.
+(tutorial spider
+  :scenario lesson-spider
+  :seats (player script)
+
+  (state walk
+    :say tutorial.swarm.spider-move
+    :allow ()
+    :focus ((frame (at [-1 1])) (ui next))
+    :on (((next) short)))
+  (state short
+    :say tutorial.swarm.spider-invalid
+    :allow ()
+    :focus ((frame (at [-1 1])) (glow (cells [0 1])) (ui next))
+    :on (((next) route)))
+  (state route
+    :say tutorial.swarm.spider-route
+    :focus ((frame (at [-1 1])) (glow (cells [-1 -1] [1 1])))
+    :allow ((move :tile (at [-1 1])))
+    :on (((answer move) done)))
+  (state done
+    :say tutorial.swarm.spider-success
+    :passed true
+    :reply ((grasshopper :to [4 -1]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial grasshopper)))))
+
+; Кузнечик: с [-2 1] через ряд в [1 1], затем с [-2 0] в окружённую [0 0].
+(tutorial grasshopper
+  :scenario lesson-grasshopper
+  :seats (player script)
+
+  (state jump
+    :say tutorial.swarm.grasshopper-jump
+    :allow ()
+    :focus ((frame (at [-2 1])) (cells [-1 1] [0 1]) (ui next))
+    :on (((next) empty)))
+  (state empty
+    :say tutorial.swarm.grasshopper-invalid
+    :allow ()
+    :focus ((frame (at [-2 1])) (glow (cells [-3 1])) (ui next))
+    :on (((next) over)))
+  (state over
+    :say tutorial.swarm.grasshopper-connection
+    :focus ((frame (at [-2 1])) (glow (cells [1 1])))
+    :allow ((move :tile (at [-2 1]) :to (cells [1 1])))
+    :on (((answer move) hole)))
+  (state hole
+    :say tutorial.swarm.grasshopper-hole
+    :reply ((grasshopper :to [3 0]))
+    :focus ((frame (at [-2 0])) (glow (cells [0 0])))
+    :allow ((move :tile (at [-2 0]) :to (cells [0 0])))
+    :on (((answer move) done)))
+  (state done
+    :say tutorial.swarm.grasshopper-success
+    :passed true
+    :reply ((spider :to [3 -1]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial beetle)))))
+
+; Жук: с [-1 0] на муравья соперника [0 -1].
+(tutorial beetle
+  :scenario lesson-beetle
+  :seats (player script)
+
+  (state climb
+    :say tutorial.swarm.beetle-climb
+    :focus ((at [-1 0]) (frame (at [0 -1])))
+    :allow ((move :tile (at [-1 0]) :to (cells [0 -1])))
+    :on (((answer move) pin)))
+  (state pin
+    :say tutorial.swarm.beetle-pin
+    :passed true
+    :reply ((spider :to [3 -1]))
+    :allow ()
+    :focus ((frame (cells [0 -1])) (ui next))
+    :on (((next) (tutorial beetle-top)))))
+
+; По верху: жук с [3 0] шагает на [2 0], поднимается на башню [1 0] и спускается в
+; окружённую [0 0].
+(tutorial beetle-top
+  :scenario lesson-beetle-top
+  :seats (player script)
+
+  (state top
+    :say tutorial.swarm.beetle-top
+    :focus ((frame (cells [3 0])) (cells [2 0]))
+    :allow ((move :tile (cells [3 0]) :to (cells [2 0])))
+    :on (((answer move) tower)))
+  (state tower
+    :say tutorial.swarm.beetle-stack
+    :reply ((grasshopper :to [4 0]))
+    :focus ((cells [2 0]) (frame (cells [1 0])))
+    :allow ((move :tile (cells [2 0]) :to (cells [1 0])))
+    :on (((answer move) descend)))
+  (state descend
+    :say tutorial.swarm.beetle-descend
+    :reply ((grasshopper :to [4 -1]))
+    :focus ((cells [1 0]) (glow (cells [0 0])))
+    :allow ((move :tile (cells [1 0]) :to (cells [0 0])))
+    :on (((answer move) down)))
+  (state down
+    :say tutorial.swarm.beetle-descend-success
+    :passed true
+    :reply ((beetle :to [5 -1]))
+    :allow ()
+    :focus ((glow (cells [0 0])) (frame (cells [0 0])) (ui next))
+    :on (((next) (tutorial beetle-gate)))))
+
+; Высокий проход: жук на [0 0] на высоте 2; к [1 0] путь закрыт башнями [1 -1] и [0 1]
+; высоты 2 над уровнем 1, к [0 -1] открыт — башня [-1 0] высоты 1 вровень с уровнем.
+(tutorial beetle-gate
+  :scenario lesson-beetle-gate
+  :seats (player script)
+
+  (state shut
+    :say tutorial.swarm.beetle-high-gate
+    :allow ()
+    :focus ((cells [0 0]) (cells [1 0]) (frame (cells [1 -1] [0 1])) (ui next))
+    :on (((next) open)))
+  (state open
+    :say tutorial.swarm.beetle-open-gate
+    :focus ((cells [0 0]) (cells [0 -1]) (cells [1 -1]) (frame (at [-1 0])))
+    :allow ((move :tile (cells [0 0]) :to (cells [0 -1])))
+    :on (((answer move) done)))
+  (state done
+    :say tutorial.swarm.beetle-open-gate-success
+    :passed true
+    :reply ((grasshopper :to [2 0]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial beetle-place)))))
+
+; Цвет верхнего: жук на кузнечике соперника [3 -1] делает клетку своей — рядом с ним можно
+; выставлять.
+(tutorial beetle-place
+  :scenario lesson-beetle-place
+  :seats (player script)
+
+  (state place
+    :say tutorial.swarm.beetle-placement
+    :focus ((within 1 (cells [3 -1])) (glow (cells [3 -1])) (frame (cells [3 -1])))
+    :allow ((ant :to (within 1 (cells [3 -1])))
+            (beetle :to (within 1 (cells [3 -1])))
+            (grasshopper :to (within 1 (cells [3 -1])))
+            (spider :to (within 1 (cells [3 -1]))))
+    :on (((answer ant) placed)
+         ((answer beetle) placed)
+         ((answer grasshopper) placed)
+         ((answer spider) placed)))
+  (state placed
+    :say tutorial.swarm.beetle-placement-success
+    :reply ((grasshopper :to [1 -2]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) ending)))
+  (state ending
+    :say tutorial.swarm.ending-intro
+    :passed true
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial endgame)))))

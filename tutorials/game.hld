@@ -1,0 +1,17 @@
+; Урок Роя, глава VI: полная партия с пустого поля против компьютера, docs/TUTORIAL.md.
+; Урок только говорит и запускает бой: сама партия — обычный бой пакета.
+(tutorial game
+  :scenario open
+  :seats (player script)
+
+  (state free
+    :say tutorial.swarm.free-game
+    :allow ()
+    :focus ((ui next))
+    :on (((next) bye)))
+  (state bye
+    :say tutorial.swarm.farewell
+    :passed true
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (battle open :seats (player ai))))))

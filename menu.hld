@@ -1,0 +1,17 @@
+; Пакет-проба: партия на двоих за одним компьютером, с компьютером или по сети — своя игра по коду; уроки — главами на вкладке «Обучение»
+; За меню — партия на десятом ходу: сторона 0 светлая, 1 тёмная; жук забрался на королеву
+(backdrop (scene
+  :objects ((swarm/tile :at [0 0] :side 0 :kind queen)
+            (swarm/tile :at [1 0] :side 1 :kind queen)
+            (swarm/tile :at [-1 0] :side 0 :kind ant)
+            (swarm/tile :at [2 0] :side 1 :kind ant)
+            (swarm/tile :at [-1 1] :side 0 :kind beetle)
+            (swarm/tile :at [2 -1] :side 1 :kind beetle)
+            (swarm/tile :at [0 -1] :side 0 :kind ant)
+            (swarm/tile :at [1 1] :side 1 :kind ant)
+            (swarm/tile :at [-2 1] :side 0 :kind ant)
+            (swarm/tile :at [1 0] :side 1 :kind beetle :level 1))))
+
+; За меню играет дождь в лесу (music.hld)
+(music forest-rain)
+(menu :play (open) :network (open) :learn (opening movement endgame trials game))

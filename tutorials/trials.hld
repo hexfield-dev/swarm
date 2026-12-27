@@ -1,0 +1,177 @@
+; Уроки Роя, глава V: тактические испытания, docs/TUTORIAL.md. Позиция — scenarios/lessons.hld,
+; решение — один ход, и он единственный: любой другой начинает испытание заново. Решения
+; урок не подсвечивает, а подсказку даёт, когда игрок её попросит, — :hint.
+
+; Последняя клетка: у чужой королевы свободна одна [1 0]. Туда идут четыре хода, и только
+; муравей с [-1 0] не освобождает другую.
+(tutorial trials
+  :scenario trial-win
+  :seats (player script)
+
+  (state intro
+    :say tutorial.swarm.challenge-intro
+    :allow ()
+    :focus ((ui next))
+    :on (((next) task)))
+
+  (state task
+    :say tutorial.swarm.challenge-win
+    :hint tutorial.swarm.hint-win
+    :focus ((within 1 (at [0 1])) (frame (at [0 1])))
+    :allow ((move) (beetle) (grasshopper) (spider))
+    :on (((answer move :tile (at [-1 0]) :to (cells [1 0])) solved)
+         ((answer move) restart)
+         ((answer beetle) restart)
+         ((answer grasshopper) restart)
+         ((answer spider) restart)))
+  (state solved
+    :say tutorial.swarm.challenge-win-success
+    :passed true
+    :focus ((ui next))
+    :on (((next) (tutorial trial-save)))))
+
+; Спасение королевы: муравей соперника с [2 1] закроет [2 -2] — последнюю клетку у королевы
+; игрока. Сама она не сдвинется: щель закрыта с обеих сторон. Паук с [0 2] встаёт в [2 2], и
+; муравей становится единственной связью улья. Других спасающих ходов нет.
+(tutorial trial-save
+  :scenario trial-save
+  :seats (player script)
+
+  (state task
+    :say tutorial.swarm.challenge-save
+    :hint tutorial.swarm.hint-save
+    :focus ((within 1 (at [2 -1])) (frame (at [2 -1])))
+    :allow ((move) (ant) (beetle) (grasshopper))
+    :on (((answer move :tile (at [0 2]) :to (cells [2 2])) solved)
+         ((answer move) restart)
+         ((answer ant) restart)
+         ((answer beetle) restart)
+         ((answer grasshopper) restart)))
+  (state solved
+    :say tutorial.swarm.challenge-save-success
+    :passed true
+    :reply ((move :tile (at [3 -2]) :to [4 -2]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial trial-pin)))))
+
+; Пленник: кузнечик соперника в [2 -1] может двигаться; прыжок с [2 -2] в [2 0] делает его
+; единственной связью улья. Других таких ходов нет.
+(tutorial trial-pin
+  :scenario trial-pin
+  :seats (player script)
+
+  (state task
+    :say tutorial.swarm.challenge-pin
+    :hint tutorial.swarm.hint-pin
+    :focus ((frame (at [2 -1])))
+    :allow ((move) (ant) (beetle) (grasshopper) (spider))
+    :on (((answer move :tile (at [2 -2]) :to (cells [2 0])) solved)
+         ((answer move) restart)
+         ((answer ant) restart)
+         ((answer beetle) restart)
+         ((answer grasshopper) restart)
+         ((answer spider) restart)))
+  (state solved
+    :say tutorial.swarm.challenge-pin-success
+    :passed true
+    :reply ((ant :to [-3 0]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial trial-release)))))
+
+; Освобождение: паук игрока в [0 0] держит улей. Муравей с [-1 0] в [1 0] замыкает кольцо, и у
+; паука появляется ход. Других таких ходов нет.
+(tutorial trial-release
+  :scenario trial-release
+  :seats (player script)
+
+  (state task
+    :say tutorial.swarm.challenge-release
+    :hint tutorial.swarm.hint-release
+    :focus ((frame (at [0 0])))
+    :allow ((move) (ant) (beetle) (grasshopper))
+    :on (((answer move :tile (at [-1 0]) :to (cells [1 0])) solved)
+         ((answer move) restart)
+         ((answer ant) restart)
+         ((answer beetle) restart)
+         ((answer grasshopper) restart)))
+  (state solved
+    :say tutorial.swarm.challenge-release-success
+    :passed true
+    :reply ((ant :to [-2 3]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial trial-climb)))))
+
+; Захват высоты: жук с [1 -1] забирается на королеву соперника в [1 0].
+(tutorial trial-climb
+  :scenario trial-climb
+  :seats (player script)
+
+  (state task
+    :say tutorial.swarm.challenge-climb
+    :hint tutorial.swarm.hint-climb
+    :focus ((frame (at [1 0])))
+    :allow ((move) (ant) (beetle) (grasshopper) (spider))
+    :on (((answer move :tile (at [1 -1]) :to (cells [1 0])) solved)
+         ((answer move) restart)
+         ((answer ant) restart)
+         ((answer beetle) restart)
+         ((answer grasshopper) restart)
+         ((answer spider) restart)))
+  (state solved
+    :say tutorial.swarm.challenge-climb-success
+    :passed true
+    :reply ((ant :to [-2 2]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial trial-jump)))))
+
+; Неожиданный удар: последняя клетка [0 1] закрыта для скольжения, туда допрыгивает только
+; кузнечик с [0 -2].
+(tutorial trial-jump
+  :scenario trial-jump
+  :seats (player script)
+
+  (state task
+    :say tutorial.swarm.challenge-jump
+    :hint tutorial.swarm.hint-jump
+    :focus ((within 1 (at [0 0])))
+    :allow ((move) (ant) (beetle) (grasshopper) (spider))
+    :on (((answer move :tile (at [0 -2]) :to (cells [0 1])) solved)
+         ((answer move) restart)
+         ((answer ant) restart)
+         ((answer beetle) restart)
+         ((answer grasshopper) restart)
+         ((answer spider) restart)))
+  (state solved
+    :say tutorial.swarm.challenge-jump-success
+    :passed true
+    :focus ((ui next))
+    :on (((next) (tutorial trial-double)))))
+
+; Двойная угроза: муравей с [3 -3] в [2 -1] оставляет у королевы соперника одну клетку
+; [2 -2], и закрыть её могут два муравья — [2 -3] и [-1 -1]. Ни один ответ соперника не
+; останавливает обоих; сам он в [2 -2] не встанет — окружит свою королеву.
+(tutorial trial-double
+  :scenario trial-double
+  :seats (player script)
+
+  (state task
+    :say tutorial.swarm.challenge-double
+    :hint tutorial.swarm.hint-double
+    :focus ((within 1 (at [1 -1])))
+    :allow ((move) (beetle) (grasshopper) (spider))
+    :on (((answer move :tile (at [3 -3]) :to (cells [2 -1])) solved)
+         ((answer move) restart)
+         ((answer beetle) restart)
+         ((answer grasshopper) restart)
+         ((answer spider) restart)))
+  (state solved
+    :say tutorial.swarm.challenge-double-success
+    :passed true
+    :reply ((ant :to [2 1]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial game)))))

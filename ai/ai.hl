@@ -1,0 +1,194 @@
+(module ai :use (swarm))
+
+;; Оценка позиции для поиска компьютера. Поиск роя видит на ход-два вперёд, и ход ему выбирает
+;; оценка: она должна различать и ходы вдали от королев. Положение стороны — footing:
+;;   осада     — соседи своей королевы в полуклетках: чужая фишка или своя, которая не уйдёт,
+;;               — 2, своя, которая уйдёт, — 1; королевы нет на поле — 0;
+;;   ход       — свои фишки с ходом, кроме королевы, по виду: муравей 3, жук и кузнечик 2,
+;;               паук 1; прижатая и накрытая — 0, до своей королевы — все 0;
+;;   свобода   — 1, если своя королева может сдвинуться;
+;;   сближение — свои фишки, кроме королевы, у чужой королевы: ближе трёх шагов — 2,
+;;               в трёх — 1, дальше — 0; ближе не растёт, чтобы фишки не запирали своих;
+;;   дыра      — 1, если у своей королевы пуста одна клетка из шести и соперник займёт её
+;;               своим ходом, не окружив своей.
+;; Оценка — разница положений: осада растёт быстрее числа соседей — пятый сосед опаснее первого,
+;; — и одна чужая фишка у королевы весит больше прижатого муравья. Разница сжимается в (-1, 1).
+;; Дыра у королевы того, кто не ходит, — выигрыш следующим ходом: 19/20, ниже конца партии;
+;; у того, кто ходит, — 64 в разнице, он ещё может закрыться. Поиск видит на ход вперёд мало: без
+;; дыры он пропускал добивание, и проигрыши роя шли через неё.
+;; Веса — замер 2026-12-09 (HISTORY.md hexfield-ai).
+;; Формула: обе стороны оцениваются в одной транзакции, и вторая берёт готовое у первой.
+(define (queen-of s)
+  (find (lambda (t) (equal? (prop t :side) s)) (objects swarm/tile :kind 'queen)))
+
+;; Последняя клетка у королевы: пуста одна клетка из шести — она, иначе nil.
+(define (gap queen)
+  (let ((empty (filter (lambda (c) (not (swarm/occupied? c))) (hex-neighbors (cell-of queen)))))
+    (if (= (length empty) 1) (first empty) nil)))
+
+;; Окружена ли клетка c после хода на клетку e с клетки from — nil, если фишка новая: e занята,
+;; а from пустеет, если фишка была в ней одна.
+(define (sealed-after? c e from)
+  (every? (lambda (x) (or (equal? x e)
+                          (and (swarm/occupied? x)
+                               (not (and (equal? x from) (= (swarm/height x) 1))))))
+          (hex-neighbors c)))
+
+;; Займёт ли сторона att своим ходом клетку e у королевы queen, окружив её и не окружив своей, —
+;; тогда это выигрыш. Ход — те же клетки хода, что спрашивает решение, выставление — те же
+;; клетки и виды: правила ходов не пишутся второй раз.
+(define (fills? att queen e)
+  (let ((mine (queen-of att))
+        (wins? (lambda (from own)
+                 (and (sealed-after? (cell-of queen) e from)
+                      (not (and (some? own) (sealed-after? own e from)))))))
+    (or (and (swarm/queen-down? att)
+             (any? (lambda (t) (and (has? (value swarm/tile-moves t) e)
+                                    (wins? (cell-of t) (if (equal? t mine) e (cell-of mine)))))
+                   (objects swarm/tile :side att)))
+        (and (has? (value swarm/spots att) e)
+             (any? (lambda (k) (wins? nil (if (equal? k 'queen)
+                                              e
+                                              (if (some? mine) (cell-of mine) nil))))
+                   (swarm/putting att))))))
+
+(define (worth k)
+  (case k
+    ((ant) 3)
+    ((beetle grasshopper) 2)
+    ((spider) 1)
+    (else 0)))
+
+(define footing
+  (formula :args '((:side (ref swarm/side)))
+           :base (lambda (s)
+                   (let ((own (objects swarm/tile :side s))
+                         (queen (queen-of s))
+                         (foe (queen-of (swarm/other s)))
+                         (free (if (some? queen) (filter swarm/moves? own) (list))))
+                     (list
+                       (if (some? queen)
+                           (fold (lambda (n c)
+                                   (cond ((not (swarm/occupied? c)) n)
+                                         ((and (equal? (swarm/owner c) s)
+                                               (has? free (swarm/top c))) (+ n 1))
+                                         (else (+ n 2))))
+                                 0
+                                 (hex-neighbors (cell-of queen)))
+                           0)
+                       (fold (lambda (n t) (+ n (worth (prop t :kind)))) 0 free)
+                       (if (and (some? queen) (has? free queen)) 1 0)
+                       (if (some? foe)
+                           (fold (lambda (n t)
+                                   (if (equal? (prop t :kind) 'queen)
+                                       n
+                                       (+ n (min 2 (max 0 (- 4 (hex-distance (cell-of t)
+                                                                             (cell-of foe))))))))
+                                 0
+                                 own)
+                           0)
+                       (let ((e (if (some? queen) (gap queen) nil)))
+                         (if (and (some? e) (fills? (swarm/other s) queen e)) 1 0)))))
+           :type '(list-of int)))
+
+(define (siege x) (+ (* x x) (* 4 x)))
+
+;; Чей ход: каждый ход стороны прибавляет ей :turn, фишки сценария — тоже; a ходит первой.
+(define (moved s)
+  (- (prop s :turn)
+     (count-if (lambda (e) (equal? (participant (get e :side)) s))
+               (get (this-scenario) :tiles))))
+
+(define (to-move)
+  (let ((a (participant 'a)))
+    (if (<= (moved a) (moved (swarm/other a))) a (swarm/other a))))
+
+(define judge
+  (evaluate (lambda (s)
+              (let ((me (value footing s))
+                    (it (value footing (swarm/other s)))
+                    (m (to-move)))
+                (if (= (list-ref (if (equal? s m) it me) 4) 1)
+                    (if (equal? s m) (/ 19 20) (/ -19 20))
+                    (let ((raw (+ (- (siege (first it)) (siege (first me)))
+                                  (* 2 (- (second me) (second it)))
+                                  (* 8 (- (third me) (third it)))
+                                  (- (list-ref me 3) (list-ref it 3))
+                                  (* 64 (- (list-ref it 4) (list-ref me 4))))))
+                      (/ raw (+ (abs raw) 24))))))))
+
+;; Приоритет полного хода до исполнения. Для всех ходов одного решения
+;; поиск королевы нужен один раз на сторону.
+(define queen-cell
+  (formula :args '((:side (ref swarm/side)))
+           :base (lambda (s)
+                   (let ((q (queen-of s)))
+                     (if (some? q) (cell-of q) nil)))
+           :type '(maybe hex)))
+
+;; Изменение числа занятых соседей. Верхняя фишка может уйти со стопки,
+;; оставив клетку занятой, или встать на уже занятую клетку.
+(define (pressure queen from to)
+  (if (some? queen)
+      (- (if (and (= (hex-distance queen to) 1) (not (swarm/occupied? to))) 1 0)
+         (if (and (some? from) (= (hex-distance queen from) 1) (= (swarm/height from) 1)) 1 0))
+      0))
+
+;; При одной свободной клетке ищем фишки, которые могут её занять.
+;; Муравья можно прижать, если после хода только он соединяет новую
+;; клетку с роем. Накрыть угрожающую фишку может жук.
+(define attackers
+  (formula :args '((:side (ref swarm/side)))
+           :base (lambda (s)
+                   (let ((q (queen-of s))
+                         (e (if (some? q) (gap q) nil)))
+                     (if (some? e)
+                         (map cell-of
+                              (filter (lambda (t) (has? (value swarm/tile-moves t) e))
+                                      (objects swarm/tile :side (swarm/other s))))
+                         (list))))
+           :type '(list-of hex)))
+
+(define (pins? danger from to)
+  (or (has? danger to)
+      (and (not (swarm/occupied? to))
+           (any? (lambda (a)
+                   (and (= (hex-distance a to) 1)
+                        (= (swarm/height a) 1)
+                        (every? (lambda (c)
+                                  (or (equal? c a)
+                                      (not (swarm/occupied? c))
+                                      (and (equal? c from) (= (swarm/height c) 1))))
+                                (hex-neighbors to))))
+                 danger))))
+
+(define (turn-order s picked fields attack guard)
+  (if (equal? picked 'pass)
+      0
+      (let ((to (get fields :to))
+            (from (if (equal? picked 'move) (cell-of (get fields :tile)) nil))
+            (own (value queen-cell s))
+            (foe (value queen-cell (swarm/other s))))
+        (let ((escape (if (and (some? from) (equal? from own)
+                               (equal? (prop (get fields :tile) :kind) 'queen))
+                          1
+                          (- 0 (pressure own from to)))))
+          (+ (* attack (pressure foe from to))
+             (* guard escape)
+             (if (and (equal? picked 'move) (pins? (value attackers s) from to))
+                 (* 2 guard) 0))))))
+
+(define balanced-turn
+  (ai-strategy swarm/turn :priority (lambda (s picked fields) (turn-order s picked fields 2 2))))
+(define attack-turn
+  (ai-strategy swarm/turn :priority (lambda (s picked fields) (turn-order s picked fields 3 1))))
+(define defend-turn
+  (ai-strategy swarm/turn :priority (lambda (s picked fields) (turn-order s picked fields 1 3))))
+
+(define balanced
+  (ai-profile :default true :evaluations (list judge) :strategies (list balanced-turn)
+              :root-uct 1/8))
+(define aggressive
+  (ai-profile :evaluations (list judge) :strategies (list attack-turn)))
+(define defensive
+  (ai-profile :evaluations (list judge) :strategies (list defend-turn)))

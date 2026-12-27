@@ -1,0 +1,87 @@
+; Уроки Роя, глава IV: как кончается партия, docs/TUTORIAL.md. Каждый урок — своя позиция,
+; scenarios/lessons.hld; ход, который кончает партию, не ждёт ответа соперника.
+
+; Окружение: у чужой королевы занято пять клеток из шести. Ходов в последнюю клетку три,
+; и только муравей с [3 -1] не освобождает другую.
+(tutorial endgame
+  :scenario lesson-surround
+  :seats (player script)
+
+  (state surround
+    :say tutorial.swarm.surround
+    :focus ((within 1 (at [0 0]))
+            (frame (at [0 0]))
+            (glow (cells [0 1]))
+            (at [3 -1]))
+    :allow ((move :tile (at [3 -1]) :to (cells [0 1])))
+    :on (((outcome win) won)))
+  (state won
+    :say tutorial.swarm.surround-success
+    :passed true
+    :focus ((within 1 (at [0 0])) (frame (at [0 0])) (ui next))
+    :on (((next) (tutorial win-choice)))))
+
+; Выбор действия: последнюю клетку закрывает и новое существо — чужую королеву накрыл свой
+; жук, и у клетки все соседи наверху свои, — и перемещение.
+(tutorial win-choice
+  :scenario lesson-win-choice
+  :seats (player script)
+
+  (state choice
+    :say tutorial.swarm.win-choice
+    :focus ((within 1 (cells [0 0])) (frame (cells [0 0])) (glow (cells [0 1])))
+    :allow ((ant :to (cells [0 1]))
+            (beetle :to (cells [0 1]))
+            (grasshopper :to (cells [0 1]))
+            (spider :to (cells [0 1]))
+            (move :tile (cells [0 0] [3 0]) :to (cells [0 1])))
+    :on (((outcome win) won)))
+  (state won
+    :say tutorial.swarm.win-choice-success
+    :passed true
+    :focus ((within 1 (cells [0 0])) (glow (cells [0 1])) (frame (cells [0 1])) (ui next))
+    :on (((next) (tutorial pass)))))
+
+; Пропуск: королева и муравей держат улей, а каждая свободная клетка рядом с муравьём касается
+; соперника. Соперник отвечает муравьём в последнюю клетку у королевы игрока — поражение.
+(tutorial pass
+  :scenario lesson-pass
+  :seats (player script)
+
+  (state pass
+    :say tutorial.swarm.pass
+    :focus ((frame (cells [0 0] [1 0])) (ui option pass))
+    :allow ((pass))
+    :on (((answer pass) lost)))
+  (state lost
+    :say tutorial.swarm.lose
+    :passed true
+    :reply ((move :tile (at [2 0]) :to [0 1]))
+    :focus ((within 1 (at [0 0])) (frame (at [0 0])) (glow (cells [0 1])) (ui next))
+    :on (((next) (tutorial draw)))))
+
+; Ничья: у обеих королев свободна одна и та же клетка [0 1]. Муравей с [1 1] освободил бы
+; клетку у чужой королевы — поражение; муравей с [-2 2] закрывает обе.
+(tutorial draw
+  :scenario lesson-draw
+  :seats (player script)
+
+  (state both
+    :say tutorial.swarm.draw-both
+    :focus ((within 1 (at [0 0]))
+            (within 1 (at [1 0]))
+            (frame (cells [0 0] [1 0]))
+            (glow (cells [0 1])))
+    :allow ((move :tile (at [-2 2]) :to (cells [0 1])))
+    :on (((outcome draw) result)))
+  (state result
+    :say tutorial.swarm.draw-result
+    :focus ((within 1 (at [0 0])) (within 1 (at [1 0]))
+            (frame (cells [0 0] [1 0]))
+            (ui next))
+    :on (((next) threefold)))
+  (state threefold
+    :say tutorial.swarm.draw-threefold
+    :passed true
+    :focus ((ui next))
+    :on (((next) (tutorial trials)))))

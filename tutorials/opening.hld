@@ -1,0 +1,117 @@
+; Уроки Роя, глава I: цель и первые ходы, docs/TUTORIAL.md.
+
+; Вступление на позиции-иллюстрации: у королевы соперника на [0 0] заняты пять клеток из
+; шести, своими и чужими существами. Игрок не ходит, только читает.
+(tutorial opening
+  :scenario lesson-goal
+  :seats (player script)
+
+  (state intro
+    :say tutorial.swarm.intro
+    :allow ()
+    :focus ((ui participant) (ui next))
+    :on (((next) goal)))
+  (state goal
+    :say tutorial.swarm.goal
+    :allow ()
+    :focus ((frame (at [0 0])) (ui next))
+    :on (((next) outcomes)))
+  (state outcomes
+    :say tutorial.swarm.outcomes
+    :allow ()
+    :focus ((ui next))
+    :on (((next) one-action)))
+  (state one-action
+    :say tutorial.swarm.one-action
+    :passed true
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial first-moves)))))
+
+; Первые ходы — одна партия с пустого поля, четыре хода каждой стороны: муравей в центр, паук
+; соперника рядом, жук и паук игрока куда угодно по правилу выставления, на четвёртом
+; ходу — королева. Ответы соперника законны во всех ветвях.
+(tutorial first-moves
+  :scenario open
+  :seats (player script)
+
+  (state start
+    :say tutorial.swarm.opening-transition
+    :allow ()
+    :focus ((ui next))
+    :on (((next) reserve)))
+  (state reserve
+    :say tutorial.swarm.reserve-composition
+    :allow ()
+    :focus ((ui participant) (ui next))
+    :on (((next) first)))
+  (state first
+    :say tutorial.swarm.first-ant
+    :focus ((glow (cells [0 0])) (ui option ant))
+    :allow ((ant :to (cells [0 0])))
+    :on (((answer ant) opponent)))
+  (state opponent
+    :say tutorial.swarm.opponent
+    :reply ((spider :to [1 0]))
+    :allow ()
+    :focus ((cells [0 0] [1 0]) (ui next))
+    :on (((next) placement)))
+  (state placement
+    :say tutorial.swarm.placement
+    :allow ()
+    :focus ((glow (candidates beetle :to)) (ui next))
+    :on (((next) invalid)))
+  (state invalid
+    :say tutorial.swarm.placement-invalid
+    :allow ()
+    :focus ((glow (cells [0 1])) (cells [0 0]) (frame (at [1 0])) (ui next))
+    :on (((next) isolated)))
+  (state isolated
+    :say tutorial.swarm.placement-isolated
+    :allow ()
+    :focus ((glow (cells [-2 1])) (ui next))
+    :on (((next) occupied)))
+  (state occupied
+    :say tutorial.swarm.placement-occupied
+    :allow ()
+    :focus ((glow (cells [0 0])) (frame (at [0 0])) (ui next))
+    :on (((next) beetle)))
+  (state beetle
+    :say tutorial.swarm.placement-task
+    :focus ((candidates beetle :to) (ui option beetle))
+    :allow ((beetle))
+    :on (((answer beetle) placed)))
+  (state placed
+    :say tutorial.swarm.placement-success
+    :reply ((ant :to [2 0]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) no-move)))
+  (state no-move
+    :say tutorial.swarm.queen-required-move
+    :allow ()
+    :focus ((ui participant) (ui next))
+    :on (((next) deadline)))
+  (state deadline
+    :say tutorial.swarm.queen-deadline
+    :allow ()
+    :focus ((ui participant) (ui next))
+    :on (((next) third)))
+  (state third
+    :say tutorial.swarm.third-turn
+    :focus ((candidates spider :to) (ui option spider))
+    :allow ((spider))
+    :on (((answer spider) fourth)))
+  (state fourth
+    :say tutorial.swarm.queen-fourth
+    :reply ((grasshopper :to [3 0]))
+    :focus ((candidates queen :to) (ui option queen))
+    :allow ((queen))
+    :on (((answer queen) queen)))
+  (state queen
+    :say tutorial.swarm.queen-placed
+    :passed true
+    :reply ((queen :to [4 0]))
+    :allow ()
+    :focus ((ui next))
+    :on (((next) (tutorial movement)))))

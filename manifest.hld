@@ -1,0 +1,16 @@
+(package swarm
+  :version (1 0 0)
+  :rules (rules/swarm.hl)
+  :ai (ai/ai.hl)
+  :data (data/kinds.hld)
+  :scenarios (scenarios/open.hld scenarios/lessons.hld)
+  :menu (menu.hld)
+  :cover (cover.png)
+  :show (show.hld)
+  :tutorials (tutorials/opening.hld tutorials/movement.hld tutorials/endgame.hld tutorials/trials.hld tutorials/game.hld)
+  :keys (i18n/keys.hld)
+  :i18n (i18n/ru.hld i18n/en.hld)
+  :music (music.hld)
+  :voice (voice.hld)
+  :steps 460000 ; the worst transaction of the series is 21150 steps, the worst list of choices 17370
+  :language ru)
