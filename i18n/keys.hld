@@ -1,6 +1,7 @@
 (keys
   (package.title)
   (package.description)
+  (package.rules)
   (music.forest-rain.title)
   (music.forest-rain.artist)
   (music.forest-rain.source)

@@ -1,5 +1,4 @@
 (package swarm
-  :version (1 0 0)
   :rules (rules/swarm.hl)
   :ai (ai/ai.hl)
   :data (data/kinds.hld)
