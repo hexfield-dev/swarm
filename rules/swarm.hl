@@ -54,8 +54,8 @@
                         (:side (ref side) :index true)
                         (:level int :min 0 :default 0 :index true))))
 
-(define put-down (fact 'put-down :fields '((:side (ref side)) (:kind (decl kind)) (:at hex))))
-(define shifted (fact 'shifted :fields '((:tile (ref tile)) (:from hex) (:to hex))))
+(define put-down (fact :fields '((:side (ref side)) (:kind (decl kind)) (:at hex))))
+(define shifted (fact :fields '((:tile (ref tile)) (:from hex) (:to hex))))
 
 ;;; ─── Чтение мира ─────────────────────────────────────────────────────────────────────
 
@@ -278,12 +278,12 @@
 
 (define put
   (op ((s (ref side)) (k symbol) (c hex))
-      :body (apply batch (append (list (create (new-id) tile :kind k :side s :at c)
-                                       (set s :turn (+ (prop s :turn) 1))
-                                       (set s (stock k) (- (left-of s k) 1))
-                                       (put-down :side s :kind k :at c))
-                                 (forget s)
-                                 (forget (other s))))))
+      :body (batch (create (new-id) tile :kind k :side s :at c)
+                   (set s :turn (+ (prop s :turn) 1))
+                   (set s (stock k) (- (left-of s k) 1))
+                   (put-down :side s :kind k :at c)
+                   (forget s)
+                   (forget (other s)))))
 
 ;; Фишки стороны s вида k среди фишек на старте.
 (define (laid s k)
@@ -293,9 +293,9 @@
 ;; Запас стороны в начале партии — по каталогу, без фишек на старте.
 (define stock-up
   (op ((s (ref side)))
-      :body (apply batch (map (lambda (k) (set s (stock k) (- (get (entry kind k) :count)
-                                                               (laid s k))))
-                              (kinds)))))
+      :body (batch (map (lambda (k) (set s (stock k) (- (get (entry kind k) :count)
+                                                         (laid s k))))
+                        (kinds)))))
 
 ;; Предпосылка проверяет ход сама: ответ уже сверили с клетками поля, но операция проверяет
 ;; причину своей дверью — той же формулой, что поле: поправка формулы не разведёт их.
